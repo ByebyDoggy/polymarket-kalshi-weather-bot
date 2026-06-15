@@ -179,6 +179,17 @@ class Settings(BaseSettings):
     WEATHER_STOP_LOSS_FRACTION: float = 0.50
     WEATHER_STOP_LOSS_INTERVAL_SECONDS: int = 600  # check every 10 min
 
+    # Aviation Weather (METAR/TAF) — added for temperature data collection
+    # Feature flag gates data collection only; no trading integration.
+    AVIATION_WEATHER_ENABLED: bool = False
+    # Comma-separated ICAO station codes. Defaults: major China hubs.
+    AVIATION_WEATHER_STATIONS: str = "ZSPD,ZSSS,ZBAA,ZBAD,ZGGG,ZGSZ"
+    # Scan window: minute 5-20 of each hour (avoids top-of-hour data delays)
+    AVIATION_WEATHER_SCAN_MINUTE: int = 5
+    AVIATION_WEATHER_SCAN_WINDOW_MINUTES: int = 15  # 5-20 min window
+    # Data retention (days) — auto-prune old records to control DB size
+    AVIATION_WEATHER_RETENTION_DAYS: int = 30
+
     # API / dashboard hardening (added 2026-05-20 per audit CRITICAL #2).
     # The FastAPI app used to bind 0.0.0.0 with CORS=* and no auth on the
     # mutating endpoints (/api/bot/reset, /api/bot/start|stop, /api/simulate-

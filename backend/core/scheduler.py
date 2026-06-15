@@ -535,6 +535,107 @@ async def weather_stop_loss_job():
         logger.exception("Error in weather_stop_loss_job")
 
 
+async def aviation_weather_job():
+    """
+    Background job: Fetch METAR/TAF data from aviationweather.gov.
+    Runs hourly within the minute 5-20 window.
+
+    METAR = observed temperature (absolute truth)
+    TAF = forecast with max/min temperature extraction
+    """
+    if not settings.AVIATION_WEATHER_ENABLED:
+        return
+
+    try:
+        from backend.data.aviation_weather import (
+            ICAO_STATIONS,
+            fetch_metar,
+            fetch_taf,
+        )
+        from backend.models.database import AviationWeather, SessionLocal
+
+        # Check if we're in the scan window (minute 5-20)
+        now = datetime.utcnow()
+        scan_minute = now.minute
+        scan_start = settings.AVIATION_WEATHER_SCAN_MINUTE
+        scan_window = settings.AVIATION_WEATHER_SCAN_WINDOW_MINUTES
+
+        # Skip if outside the window (already ran this hour, or not yet time)
+        if scan_minute < scan_start or scan_minute >= (scan_start + scan_window):
+            # Only log once per hour to avoid spam
+            if scan_minute == scan_start:
+                log_event(
+                    "info",
+                    f"Aviation weather: outside scan window ({scan_start}-{scan_start + scan_window} min), skipping"
+                )
+            return
+
+        # Parse station list
+        station_list = [s.strip() for s in settings.AVIATION_WEATHER_STATIONS.split(",") if s.strip()]
+        if not station_list:
+            log_event("warning", "Aviation weather: no stations configured")
+            return
+
+        db = SessionLocal()
+        try:
+            metar_count = 0
+            taf_count = 0
+
+            for station_icao in station_list:
+                # Fetch METAR
+                try:
+                    metar_list = await fetch_metar(station_icao, hours=5)
+                    for obs in metar_list:
+                        db.add(AviationWeather(
+                            station_icao=station_icao,
+                            data_type="metar",
+                            raw_json={},  # Could store full JSON if needed
+                            observation_time=obs.observation_time,
+                            temperature_c=obs.temperature_c,
+                            dewpoint_c=obs.dewpoint_c,
+                            wind_dir=obs.wind_dir,
+                            wind_speed=obs.wind_speed,
+                            wind_gust=obs.wind_gust,
+                            visibility=obs.visibility,
+                        ))
+                        metar_count += 1
+                except Exception as e:
+                    logger.warning(f"METAR fetch failed for {station_icao}: {e}")
+
+                # Fetch TAF
+                try:
+                    taf_list = await fetch_taf(station_icao, hours=5)
+                    for fcst in taf_list:
+                        db.add(AviationWeather(
+                            station_icao=station_icao,
+                            data_type="taf",
+                            raw_json={},  # Could store full JSON if needed
+                            valid_from=fcst.valid_from,
+                            valid_to=fcst.valid_to,
+                            taf_max_temp_c=fcst.max_temp_c,
+                            taf_min_temp_c=fcst.min_temp_c,
+                            forecast_periods=fcst.forecast_periods,
+                        ))
+                        taf_count += 1
+                except Exception as e:
+                    logger.warning(f"TAF fetch failed for {station_icao}: {e}")
+
+            db.commit()
+
+            log_event(
+                "success",
+                f"Aviation weather: fetched {metar_count} METAR + {taf_count} TAF from {len(station_list)} stations",
+                {"metar_count": metar_count, "taf_count": taf_count, "stations": len(station_list)}
+            )
+
+        finally:
+            db.close()
+
+    except Exception as e:
+        log_event("error", f"Aviation weather job error: {e}")
+        logger.exception("Error in aviation_weather_job")
+
+
 _last_snapshot_prune_ts = 0.0
 
 
@@ -694,6 +795,18 @@ def start_scheduler():
                 coalesce=True,
                 misfire_grace_time=60,
             )
+
+    # Aviation weather job (hourly, minute 5-20 window)
+    if settings.AVIATION_WEATHER_ENABLED:
+        scheduler.add_job(
+            aviation_weather_job,
+            IntervalTrigger(hours=1),
+            id="aviation_weather",
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=300,  # 5 min grace
+        )
 
     scheduler.start()
     log_event("success", "Trading scheduler started", {

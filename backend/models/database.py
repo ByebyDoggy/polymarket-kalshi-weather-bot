@@ -180,6 +180,34 @@ class PnlSnapshot(Base):
     is_running = Column(Boolean, default=True)
 
 
+class AviationWeather(Base):
+    """Aviation weather observations (METAR) and forecasts (TAF)."""
+    __tablename__ = "aviation_weather"
+
+    id = Column(Integer, primary_key=True, index=True)
+    timestamp = Column(DateTime, default=datetime.utcnow, index=True)  # when we fetched it
+    station_icao = Column(String, index=True)  # ICAO code, e.g. "ZSPD"
+    data_type = Column(String)  # "metar" or "taf"
+
+    # Raw API response for audit
+    raw_json = Column(JSON)
+
+    # METAR fields (observed)
+    observation_time = Column(DateTime)  # when the observation was made
+    temperature_c = Column(Float)  # observed temperature in Celsius
+    dewpoint_c = Column(Float, nullable=True)
+    wind_dir = Column(Integer, nullable=True)  # wind direction in degrees
+    wind_speed = Column(Float, nullable=True)  # wind speed in knots
+    visibility = Column(Float, nullable=True)  # visibility in meters
+
+    # TAF fields (forecast)
+    valid_from = Column(DateTime, nullable=True)  # TAF validity start
+    valid_to = Column(DateTime, nullable=True)  # TAF validity end
+    taf_max_temp_c = Column(Float, nullable=True)  # forecast max temperature
+    taf_min_temp_c = Column(Float, nullable=True)  # forecast min temperature
+    forecast_periods = Column(JSON, nullable=True)  # array of {time, temp, conditions}
+
+
 def init_db():
     """Initialize database tables."""
     Base.metadata.create_all(bind=engine)
